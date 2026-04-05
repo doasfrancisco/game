@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Minesweeper</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: #1a1a2e;
+    color: #e0e0e0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 20px;
+  }
+
+  h1 {
+    font-size: 1.8rem;
+    margin-bottom: 8px;
+    color: #e94560;
+  }
+
+  .status-bar {
+    display: flex;
+    gap: 24px;
+    margin-bottom: 16px;
+    font-size: 1rem;
+  }
+
+  .status-bar span { color: #aaa; }
+  .status-bar .value { color: #e94560; font-weight: bold; }
+
+  #status-msg {
+    font-size: 1.1rem;
+    margin-bottom: 12px;
+    min-height: 1.4em;
+    color: #0f3460;
+    background: #e94560;
+    padding: 6px 16px;
+    border-radius: 4px;
+    font-weight: bold;
+    display: none;
+  }
+
+  #status-msg.show { display: block; }
+
+  #board {
+    display: inline-grid;
+    gap: 2px;
+    background: #16213e;
+    padding: 8px;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+  }
+
+  .cell {
+    width: 38px;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    font-weight: bold;
+    border-radius: 4px;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.1s;
+  }
+
+  .cell.hidden {
+    background: #0f3460;
+  }
+  .cell.hidden:hover {
+    background: #1a4a8a;
+  }
+
+  .cell.flagged {
+    background: #e94560;
+    color: #fff;
+  }
+
+  .cell.revealed {
+    background: #16213e;
+    cursor: default;
+  }
+
+  .cell.mine {
+    background: #e94560;
+    color: #fff;
+  }
+
+  .cell.n1 { color: #4fc3f7; }
+  .cell.n2 { color: #66bb6a; }
+  .cell.n3 { color: #ef5350; }
+  .cell.n4 { color: #ab47bc; }
+  .cell.n5 { color: #ff7043; }
+  .cell.n6 { color: #26c6da; }
+  .cell.n7 { color: #ec407a; }
+  .cell.n8 { color: #bdbdbd; }
+
+  button {
+    margin-top: 16px;
+    padding: 10px 28px;
+    font-size: 1rem;
+    background: #e94560;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: bold;
+  }
+  button:hover { background: #c73650; }
+
+  .info {
+    margin-top: 16px;
+    color: #666;
+    font-size: 0.85rem;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+
+<h1>Minesweeper</h1>
+
+<div class="status-bar">
+  <span>Mines: <span class="value" id="mine-count">0</span></span>
+  <span>Flags: <span class="value" id="flag-count">0</span></span>
+  <span>Status: <span class="value" id="game-status">idle</span></span>
+</div>
+
+<div id="status-msg"></div>
+
+<div id="board"></div>
+
+<button onclick="newGame()">New Game</button>
+
+<div class="info">
+  Left-click: reveal &middot; Right-click: flag<br>
+  Or let the LLM play via MCP tools
+</div>
+
+<script>
+const boardEl = document.getElementById('board');
+const mineCountEl = document.getElementById('mine-count');
+const flagCountEl = document.getElementById('flag-count');
+const gameStatusEl = document.getElementById('game-status');
+const statusMsgEl = document.getElementById('status-msg');
+
+let currentState = null;
+
+function renderBoard(state) {
+  currentState = state;
+  const { grid, rows, cols, mines, flags, status } = state;
+
+  mineCountEl.textContent = mines;
+  flagCountEl.textContent = flags;
+  gameStatusEl.textContent = status;
+
+  boardEl.style.gridTemplateColumns = `repeat(${cols}, 38px)`;
+  boardEl.innerHTML = '';
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      const val = grid[r][c];
+
+      if (val === '?') {
+        cell.classList.add('hidden');
+        cell.addEventListener('click', () => makeMove('reveal', r, c));
+        cell.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          makeMove('flag', r, c);
+        });
+      } else if (val === 'F') {
+        cell.classList.add('flagged');
+        cell.textContent = '\u2691';
+        cell.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          makeMove('flag', r, c);
+        });
+      } else if (val === '*') {
+        cell.classList.add('revealed', 'mine');
+        cell.textContent = '\u2739';
+      } else {
+        cell.classList.add('revealed');
+        const n = parseInt(val);
+        if (n > 0) {
+          cell.textContent = n;
+          cell.classList.add('n' + n);
+        }
+      }
+
+      boardEl.appendChild(cell);
+    }
+  }
+}
+
+async function makeMove(action, row, col) {
+  if (currentState && (currentState.status === 'won' || currentState.status === 'lost')) return;
+  try {
+    const res = await fetch('/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, row, col }),
+    });
+    const data = await res.json();
+    renderBoard(data);
+    if (data.message) showMessage(data.message);
+  } catch (e) {
+    console.error('Move failed:', e);
+  }
+}
+
+async function newGame() {
+  try {
+    const res = await fetch('/new', { method: 'POST' });
+    const data = await res.json();
+    renderBoard(data);
+    statusMsgEl.classList.remove('show');
+  } catch (e) {
+    console.error('New game failed:', e);
+  }
+}
+
+function showMessage(msg) {
+  statusMsgEl.textContent = msg;
+  statusMsgEl.classList.add('show');
+}
+
+// WebSocket: receive MCP state pushes
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws`);
+
+  ws.onopen = () => {
+    console.log('WebSocket connected');
+    fetch('/state').then(r => r.json()).then(renderBoard).catch(console.error);
+  };
+
+  ws.onmessage = (event) => {
+    const state = JSON.parse(event.data);
+    renderBoard(state);
+  };
+
+  ws.onclose = () => {
+    console.log('WebSocket disconnected, reconnecting...');
+    setTimeout(connectWS, 1000);
+  };
+}
+
+// Discord SDK: only init when running inside Discord's iframe
+async function setupDiscord() {
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has('frame_id')) return;
+
+  console.log('Discord iframe detected, loading SDK...');
+  try {
+    const { DiscordSDK } = await import('https://esm.sh/@discord/embedded-app-sdk');
+    const discordSdk = new DiscordSDK(params.get('client_id'));
+    await discordSdk.ready();
+
+    const { code } = await discordSdk.commands.authorize({
+      client_id: params.get('client_id'),
+      response_type: 'code',
+      state: '',
+      prompt: 'none',
+      scope: ['identify'],
+    });
+
+    const resp = await fetch('/api/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const { access_token } = await resp.json();
+
+    const auth = await discordSdk.commands.authenticate({ access_token });
+    showMessage(`Playing as ${auth.user.username}`);
+  } catch (e) {
+    console.error('Discord SDK error:', e);
+  }
+}
+
+// Initial load + connect
+fetch('/state').then(r => r.json()).then(renderBoard).catch(console.error);
+connectWS();
+setupDiscord();
+</script>
+</body>
+</html>
